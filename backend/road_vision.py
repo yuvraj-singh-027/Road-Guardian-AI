@@ -136,8 +136,12 @@ def detect_road_potholes(img_bgr: np.ndarray) -> Tuple[List[Dict[str, Any]], np.
                         road_mean = np.mean(gray)
                         roi_mean = np.mean(roi_gray)
                         contrast = max(0, (road_mean - roi_mean) / (road_mean + 1e-5))
-                        
-                        conf = min(0.96, max(0.65, 0.70 + (contrast * 0.4) + (edge_pct * 0.8)))
+
+                        # Reject smooth shadows or uniform regions without fractured cavity contrast/edges
+                        if contrast < 0.18 or edge_pct < 0.04:
+                            continue
+
+                        conf = min(0.96, max(0.65, 0.65 + (contrast * 0.45) + (edge_pct * 0.6)))
                         candidate_boxes.append([x, y, w, h, conf])
 
     # Method B: Relative Local Pavement Depression Mask
@@ -150,25 +154,30 @@ def detect_road_potholes(img_bgr: np.ndarray) -> Tuple[List[Dict[str, Any]], np.
         road_vals = gray[asphalt_mask]
         mean_road = np.mean(road_vals)
         std_road = np.std(road_vals)
-        
-        # Depression threshold
-        dep_thresh = max(15, mean_road - 0.55 * std_road)
-        dep_mask = (gray < dep_thresh) & asphalt_mask
-        
-        dep_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
-        dep_closed = cv2.morphologyEx(dep_mask.astype(np.uint8) * 255, cv2.MORPH_CLOSE, dep_k)
-        
-        dep_cnts, _ = cv2.findContours(dep_closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        min_area = total_px * 0.010
-        max_area = total_px * 0.60
-        
-        for c in dep_cnts:
-            area = cv2.contourArea(c)
-            if min_area <= area <= max_area:
-                x, y, w, h = cv2.boundingRect(c)
-                aspect = float(w) / h if h > 0 else 0
-                if 0.30 <= aspect <= 3.5:
-                    candidate_boxes.append([x, y, w, h, 0.82])
+
+        if std_road >= 12.0:
+            # Strict depression threshold (must be significantly darker than surrounding road)
+            dep_thresh = max(15, mean_road - 1.35 * std_road)
+            dep_mask = (gray < dep_thresh) & asphalt_mask
+
+            dep_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+            dep_closed = cv2.morphologyEx(dep_mask.astype(np.uint8) * 255, cv2.MORPH_CLOSE, dep_k)
+
+            dep_cnts, _ = cv2.findContours(dep_closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            min_area = total_px * 0.010
+            max_area = total_px * 0.50
+
+            for c in dep_cnts:
+                area = cv2.contourArea(c)
+                if min_area <= area <= max_area:
+                    x, y, w, h = cv2.boundingRect(c)
+                    aspect = float(w) / h if h > 0 else 0
+                    if 0.30 <= aspect <= 3.5:
+                        roi_gray = gray[y:y+h, x:x+w]
+                        edges_roi = cv2.Canny(roi_gray, 40, 130)
+                        edge_pct = np.sum(edges_roi > 0) / (w * h)
+                        if edge_pct >= 0.04:
+                            candidate_boxes.append([x, y, w, h, 0.82])
 
     # Apply Non-Maximum Suppression (NMS) on candidates
     if candidate_boxes:
