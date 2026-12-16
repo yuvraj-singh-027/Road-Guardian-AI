@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 // Set to true to re-enable Supabase & Google OAuth integration
-export const SUPABASE_ENABLED = false;
+export const SUPABASE_ENABLED = true;
 
 export function cleanSupabaseUrl(rawUrl) {
   if (!rawUrl) return '';
