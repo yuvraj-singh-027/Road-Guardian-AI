@@ -264,11 +264,43 @@ class AdminVerifyRequest(BaseModel):
     passcode: str = Field(..., description="Authority Passcode for Admin Access")
 
 # --- Helper Functions ---
-def trigger_n8n_event(event_type: str, payload: dict, webhook_url: Optional[str] = None) -> dict:
+DEFAULT_N8N_WEBHOOK_URL = "https://sunny-01.app.n8n.cloud/webhook/road-guardian-report"
+
+def get_n8n_webhook_url(custom_url: Optional[str] = None) -> str:
+    if custom_url and str(custom_url).strip():
+        return str(custom_url).strip()
+    env_url = os.getenv("N8N_WEBHOOK_URL")
+    if env_url and env_url.strip():
+        return env_url.strip()
+    return DEFAULT_N8N_WEBHOOK_URL
+
+def save_n8n_webhook_url(new_url: str) -> str:
+    clean_url = new_url.strip()
+    os.environ["N8N_WEBHOOK_URL"] = clean_url
+    env_file = BASE_DIR / ".env"
+    lines = []
+    if env_file.exists():
+        with open(env_file, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    updated = False
+    new_lines = []
+    for line in lines:
+        if line.strip().startswith("N8N_WEBHOOK_URL="):
+            new_lines.append(f"N8N_WEBHOOK_URL={clean_url}")
+            updated = True
+        else:
+            new_lines.append(line)
+    if not updated:
+        new_lines.append(f"N8N_WEBHOOK_URL={clean_url}")
+    with open(env_file, "w", encoding="utf-8") as f:
+        f.write("\n".join(new_lines) + "\n")
+    return clean_url
+
+def trigger_n8n_event(event_type: str, payload: dict, webhook_url: Optional[str] = None, async_mode: bool = True) -> dict:
+    url = get_n8n_webhook_url(webhook_url)
     try:
         import requests
         import threading
-        url = webhook_url or os.getenv("N8N_WEBHOOK_URL") or "https://lakshy143.app.n8n.cloud/webhook/road-guardian"
         data = {
             "event_type": event_type,
             "timestamp": datetime.datetime.now().isoformat(),
@@ -280,7 +312,18 @@ def trigger_n8n_event(event_type: str, payload: dict, webhook_url: Optional[str]
             "road-guardian-ai": "road-guardian-ai",
             "x-road-guardian-token": "road-guardian-ai"
         }
-        
+
+        if not async_mode:
+            res = requests.post(url, json=data, headers=headers, timeout=10)
+            ok = (200 <= res.status_code < 300)
+            print(f"[n8n Event Trigger {'Success' if ok else 'Error'}]: HTTP {res.status_code} -> {url}")
+            return {
+                "success": ok,
+                "status_code": res.status_code,
+                "response": res.text[:300] if not ok else "Delivered to n8n webhook",
+                "url": url
+            }
+
         # Async non-blocking dispatch thread to ensure UI never hangs on loading
         def _post_async():
             try:
@@ -295,32 +338,31 @@ def trigger_n8n_event(event_type: str, payload: dict, webhook_url: Optional[str]
         return {"success": True, "status_code": 200, "response": "Dispatched via background thread", "url": url}
     except Exception as ex:
         print(f"[n8n Event Trigger Warning]: {ex}")
-        target_url = webhook_url or os.getenv("N8N_WEBHOOK_URL") or "https://lakshy143.app.n8n.cloud/webhook/road-guardian"
-        return {"success": False, "status_code": 500, "response": str(ex), "url": target_url}
+        return {"success": False, "status_code": 500, "response": str(ex), "url": url}
 
 def test_n8n_connection(webhook_url: Optional[str] = None):
+    url = get_n8n_webhook_url(webhook_url)
     try:
         import requests
-        url = webhook_url or os.getenv("N8N_WEBHOOK_URL") or "https://lakshy143.app.n8n.cloud/webhook/road-guardian"
         headers = {
             "Content-Type": "application/json",
             "road-guardian-ai": "road-guardian-ai",
             "x-road-guardian-token": "road-guardian-ai"
         }
-        res = requests.post(url, json={"test": True, "event": "PING"}, headers=headers, timeout=5)
+        res = requests.post(url, json={"test": True, "event": "PING"}, headers=headers, timeout=8)
         success = (200 <= res.status_code < 300)
         return {
             "success": success,
             "status": "connected" if success else "error",
             "webhook_url": url,
             "status_code": res.status_code,
-            "detail": res.text if not success else "OK"
+            "detail": res.text[:300] if not success else "OK"
         }
     except Exception as ex:
         return {
             "success": False,
             "status": "error",
-            "webhook_url": webhook_url or "https://lakshy143.app.n8n.cloud/webhook/road-guardian",
+            "webhook_url": url,
             "status_code": 500,
             "detail": str(ex)
         }
@@ -1972,17 +2014,37 @@ def n8n_test_connection_endpoint(req: Optional[N8nTestRequest] = None):
     return res
 
 
+class N8nConfigRequest(BaseModel):
+    webhook_url: str = Field(..., min_length=8)
+
 @app.get("/api/workflows/n8n/status")
 def n8n_workflow_status():
     """
     Step 14 guide status endpoint to verify n8n webhook configuration.
     """
-    url = os.getenv("N8N_WEBHOOK_URL")
+    env_url = os.getenv("N8N_WEBHOOK_URL")
+    active_url = get_n8n_webhook_url()
     return {
-        "configured": bool(url),
-        "webhook_url": url,
-        "mode": "proof-of-concept",
+        "configured": bool(env_url),
+        "webhook_url": active_url,
+        "is_default": not bool(env_url),
+        "mode": "custom" if env_url else "default-fallback",
         "fallback": "PDF export"
+    }
+
+@app.post("/api/workflows/n8n/config")
+def n8n_save_config(req: N8nConfigRequest):
+    """
+    Updates and persists the active n8n Webhook URL in backend/.env and environment.
+    """
+    clean_url = req.webhook_url.strip()
+    if not (clean_url.startswith("https://") or clean_url.startswith("http://")):
+        raise HTTPException(status_code=400, detail="Webhook URL must start with https:// or http://")
+    saved = save_n8n_webhook_url(clean_url)
+    return {
+        "success": True,
+        "webhook_url": saved,
+        "message": "n8n Webhook URL saved and activated."
     }
 
 
@@ -2063,7 +2125,7 @@ def n8n_submit_report(req: N8nSubmitReportRequest, current_user: Optional[dict] 
         "event": "HAZARD_DETECTED"
     }
     
-    trigger_res = trigger_n8n_event("HAZARD_DETECTED", payload, webhook_url=req.webhook_url)
+    trigger_res = trigger_n8n_event("HAZARD_DETECTED", payload, webhook_url=req.webhook_url, async_mode=False)
     success = trigger_res.get("success", False)
     status_code = trigger_res.get("status_code", 500)
     
@@ -2159,7 +2221,7 @@ def n8n_sync_all_db_potholes(current_user: Optional[dict] = Depends(get_current_
             # This prevents Google Sheets API concurrency write locks and rate limits!
             try:
                 import requests
-                url = os.getenv("N8N_WEBHOOK_URL") or "https://lakshy143.app.n8n.cloud/webhook/road-guardian"
+                url = get_n8n_webhook_url()
                 headers = {
                     "Content-Type": "application/json",
                     "road-guardian-ai": "road-guardian-ai",

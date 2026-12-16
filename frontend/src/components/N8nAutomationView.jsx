@@ -3,6 +3,9 @@ import { Zap, CheckCircle2, AlertTriangle, RefreshCw, Send, ShieldCheck, Databas
 
 export default function N8nAutomationView({ user }) {
   const [statusData, setStatusData] = useState(null);
+  const [webhookInput, setWebhookInput] = useState('');
+  const [isSavingWebhook, setIsSavingWebhook] = useState(false);
+  const [webhookSaveMsg, setWebhookSaveMsg] = useState(null);
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -12,6 +15,15 @@ export default function N8nAutomationView({ user }) {
   const [customReporterEmail, setCustomReporterEmail] = useState(() => {
     return localStorage.getItem('road_guardian_reporter_email') || (user && user.email ? user.email : '');
   });
+
+  const activeWebhookUrl = statusData?.webhook_url || webhookInput || 'https://sunny-01.app.n8n.cloud/webhook/road-guardian-report';
+  const canvasOrigin = (() => {
+    try {
+      return new URL(activeWebhookUrl).origin;
+    } catch {
+      return 'https://app.n8n.cloud';
+    }
+  })();
 
   const handleSyncAllDbPotholes = async () => {
     setIsSyncingDb(true);
@@ -29,7 +41,7 @@ export default function N8nAutomationView({ user }) {
             status: 200,
             mode: 'EXCEL AUTO-SYNC',
             timestamp: new Date().toLocaleTimeString(),
-            webhookUrl: 'https://lakshy143.app.n8n.cloud/webhook/road-guardian'
+            webhookUrl: activeWebhookUrl
           },
           ...prev
         ]);
@@ -40,17 +52,7 @@ export default function N8nAutomationView({ user }) {
       setIsSyncingDb(false);
     }
   };
-  const [dispatchLogs, setDispatchLogs] = useState([
-    {
-      id: 'LOG-101',
-      event: 'REPORT_SUBMITTED',
-      reportId: 'RG-AUTH-VERIFIED-2026',
-      status: 200,
-      mode: 'ACTIVE PRODUCTION',
-      timestamp: new Date().toLocaleTimeString(),
-      webhookUrl: 'https://lakshy143.app.n8n.cloud/webhook/road-guardian'
-    }
-  ]);
+  const [dispatchLogs, setDispatchLogs] = useState([]);
 
   const fetchStatus = async () => {
     try {
@@ -58,9 +60,40 @@ export default function N8nAutomationView({ user }) {
       if (res.ok) {
         const data = await res.json();
         setStatusData(data);
+        if (data.webhook_url) {
+          setWebhookInput(data.webhook_url);
+        }
       }
     } catch (err) {
       console.error('Failed fetching n8n status:', err);
+    }
+  };
+
+  const handleSaveWebhookUrl = async (e) => {
+    if (e) e.preventDefault();
+    const cleanUrl = webhookInput.trim();
+    if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
+      setWebhookSaveMsg({ ok: false, text: 'Webhook URL must start with https:// or http://' });
+      return;
+    }
+    setIsSavingWebhook(true);
+    setWebhookSaveMsg(null);
+    try {
+      const res = await fetch('/api/workflows/n8n/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ webhook_url: cleanUrl })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Failed to save webhook URL');
+      }
+      setWebhookSaveMsg({ ok: true, text: 'Saved new n8n Webhook URL! Now click Ping n8n Connection to verify.' });
+      await fetchStatus();
+    } catch (err) {
+      setWebhookSaveMsg({ ok: false, text: err.message || 'Failed to save webhook URL' });
+    } finally {
+      setIsSavingWebhook(false);
     }
   };
 
@@ -143,7 +176,7 @@ export default function N8nAutomationView({ user }) {
           status: data.webhook_status || 200,
           mode: 'ACTIVE PRODUCTION',
           timestamp: new Date().toLocaleTimeString(),
-          webhookUrl: data.webhook_url || 'https://lakshy143.app.n8n.cloud/webhook/road-guardian'
+          webhookUrl: data.webhook_url || activeWebhookUrl
         },
         ...prev
       ]);
@@ -177,7 +210,7 @@ export default function N8nAutomationView({ user }) {
             <RefreshCw size={15} /> Refresh Status
           </button>
           <a 
-            href="https://lakshy143.app.n8n.cloud" 
+            href={canvasOrigin}
             target="_blank" 
             rel="noopener noreferrer" 
             className="btn-primary" 
@@ -187,6 +220,55 @@ export default function N8nAutomationView({ user }) {
           </a>
         </div>
       </div>
+
+      {/* New n8n Webhook URL Configuration */}
+      <form onSubmit={handleSaveWebhookUrl} style={{ background: '#18181b', border: '1px solid rgba(234, 88, 12, 0.4)', borderRadius: '12px', padding: '18px', marginBottom: '20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+          <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#fff' }}>
+            Active n8n Webhook URL (Switch to New n8n Account)
+          </div>
+          <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: '6px', background: statusData?.configured ? 'rgba(34, 197, 94, 0.15)' : 'rgba(245, 158, 11, 0.15)', color: statusData?.configured ? '#22c55e' : '#F59E0B', fontWeight: 600 }}>
+            {statusData?.configured ? 'Custom Webhook Configured' : 'Using Default Legacy URL'}
+          </span>
+        </div>
+        <p style={{ fontSize: '0.8rem', color: '#a1a1aa', marginBottom: '12px' }}>
+          Paste the Production Webhook URL from your new n8n workflow (e.g. <code style={{ color: '#EA580C' }}>https://your-workspace.app.n8n.cloud/webhook/road-guardian</code>) and click Save.
+        </p>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <input
+            type="url"
+            required
+            value={webhookInput}
+            onChange={(e) => setWebhookInput(e.target.value)}
+            placeholder="https://your-new-id.app.n8n.cloud/webhook/road-guardian"
+            style={{
+              flex: 1,
+              minWidth: '280px',
+              padding: '9px 12px',
+              borderRadius: '8px',
+              border: '1px solid #3f3f46',
+              background: '#09090b',
+              color: '#fff',
+              fontSize: '0.84rem',
+              fontFamily: 'monospace',
+              outline: 'none'
+            }}
+          />
+          <button
+            type="submit"
+            disabled={isSavingWebhook}
+            className="btn-primary"
+            style={{ backgroundColor: '#EA580C', borderColor: '#EA580C', fontWeight: 600, padding: '9px 18px' }}
+          >
+            {isSavingWebhook ? 'Saving...' : 'Save Webhook URL'}
+          </button>
+        </div>
+        {webhookSaveMsg && (
+          <div style={{ marginTop: '10px', fontSize: '0.8rem', fontWeight: 600, color: webhookSaveMsg.ok ? '#22c55e' : '#ef4444' }}>
+            {webhookSaveMsg.text}
+          </div>
+        )}
+      </form>
 
       {/* Top Status Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px', marginBottom: '24px' }}>
@@ -203,7 +285,7 @@ export default function N8nAutomationView({ user }) {
             <CheckCircle2 size={20} color="#22c55e" /> n8n Cloud Dispatcher
           </div>
           <div style={{ fontSize: '0.78rem', color: '#71717a', marginTop: '8px', wordBreak: 'break-all' }}>
-            Endpoint: <code style={{ color: '#EA580C' }}>https://lakshy143.app.n8n.cloud/webhook/road-guardian</code>
+            Endpoint: <code style={{ color: '#EA580C' }}>{activeWebhookUrl}</code>
           </div>
         </div>
 
@@ -315,21 +397,31 @@ export default function N8nAutomationView({ user }) {
               <div style={{ fontWeight: 600, color: testResult.success ? '#22c55e' : '#ef4444' }}>
                 {testResult.success ? '✅ Webhook Ping Successful' : '❌ Ping Failed'}
               </div>
-              <div style={{ color: '#a1a1aa', marginTop: '4px' }}>
-                URL: {testResult.webhook_url} | HTTP {testResult.status_code || 200}
+              <div style={{ color: '#a1a1aa', marginTop: '4px', wordBreak: 'break-all' }}>
+                URL: {testResult.webhook_url} | HTTP {testResult.status_code || 500}
               </div>
+              {!testResult.success && testResult.detail && (
+                <div style={{ color: '#fca5a5', marginTop: '4px' }}>
+                  {testResult.detail}
+                </div>
+              )}
             </div>
           )}
 
           {/* Submit Result Display */}
           {submitResult && (
-            <div style={{ marginTop: '14px', padding: '10px', borderRadius: '8px', background: 'rgba(234, 88, 12, 0.1)', border: '1px solid #EA580C', fontSize: '0.8rem' }}>
-              <div style={{ fontWeight: 600, color: '#EA580C' }}>
-                🚀 Report Dispatched: {submitResult.submission_id}
+            <div style={{ marginTop: '14px', padding: '10px', borderRadius: '8px', background: submitResult.success ? 'rgba(234, 88, 12, 0.1)' : 'rgba(239, 68, 68, 0.1)', border: `1px solid ${submitResult.success ? '#EA580C' : '#ef4444'}`, fontSize: '0.8rem' }}>
+              <div style={{ fontWeight: 600, color: submitResult.success ? '#EA580C' : '#ef4444' }}>
+                {submitResult.success ? `🚀 Report Dispatched: ${submitResult.submission_id}` : `❌ Dispatch Failed (HTTP ${submitResult.webhook_status || 500})`}
               </div>
               <div style={{ color: '#a1a1aa', marginTop: '4px' }}>
-                Status: {submitResult.status} | HTTP {submitResult.webhook_status || 200}
+                Status: {submitResult.status} | HTTP {submitResult.webhook_status || 500}
               </div>
+              {!submitResult.success && submitResult.error_detail && (
+                <div style={{ color: '#fca5a5', marginTop: '4px', wordBreak: 'break-all' }}>
+                  {submitResult.error_detail}
+                </div>
+              )}
             </div>
           )}
 
@@ -389,15 +481,21 @@ export default function N8nAutomationView({ user }) {
             </tr>
           </thead>
           <tbody>
-            {dispatchLogs.map(log => (
+            {dispatchLogs.length === 0 ? (
+              <tr>
+                <td colSpan={6} style={{ padding: '14px', textAlign: 'center', color: '#71717a' }}>
+                  No live dispatches yet in this session. Save your n8n Webhook URL above and click Ping or Submit Sample Incident.
+                </td>
+              </tr>
+            ) : dispatchLogs.map(log => (
               <tr key={log.id} style={{ borderBottom: '1px solid #27272a', color: '#e4e4e7' }}>
                 <td style={{ padding: '8px', fontFamily: 'monospace', color: '#a1a1aa' }}>{log.id}</td>
                 <td style={{ padding: '8px', fontWeight: 600, color: '#EA580C' }}>{log.event}</td>
                 <td style={{ padding: '8px', color: '#00E6B4' }}>{log.reportId}</td>
                 <td style={{ padding: '8px', fontFamily: 'monospace', fontSize: '0.75rem', color: '#a1a1aa' }}>{log.webhookUrl}</td>
                 <td style={{ padding: '8px' }}>
-                  <span style={{ padding: '2px 6px', borderRadius: '4px', background: 'rgba(34, 197, 94, 0.15)', color: '#22c55e', fontWeight: 600 }}>
-                    {log.status} OK
+                  <span style={{ padding: '2px 6px', borderRadius: '4px', background: log.status >= 200 && log.status < 300 ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)', color: log.status >= 200 && log.status < 300 ? '#22c55e' : '#ef4444', fontWeight: 600 }}>
+                    {log.status} {log.status >= 200 && log.status < 300 ? 'OK' : 'ERR'}
                   </span>
                 </td>
                 <td style={{ padding: '8px', color: '#71717a' }}>{log.timestamp}</td>

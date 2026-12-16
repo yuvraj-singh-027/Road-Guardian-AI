@@ -1,5 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 
+// Set to true to re-enable Supabase & Google OAuth integration
+export const SUPABASE_ENABLED = false;
+
 export function cleanSupabaseUrl(rawUrl) {
   if (!rawUrl) return '';
   let url = rawUrl.trim();
@@ -10,6 +13,9 @@ export function cleanSupabaseUrl(rawUrl) {
 
 // Retrieve Supabase configuration from environment variables or local storage
 export function getSupabaseConfig() {
+  if (!SUPABASE_ENABLED) {
+    return { url: '', key: '', isConfigured: false };
+  }
   const envUrl = import.meta.env.VITE_SUPABASE_URL || '';
   const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
   const localUrl = typeof window !== 'undefined' ? localStorage.getItem('road_guardian_supabase_url') || '' : '';
@@ -30,6 +36,7 @@ export function getSupabaseConfig() {
 
 // Initialize Supabase client
 export function initSupabase() {
+  if (!SUPABASE_ENABLED) return null;
   const { url, key, isConfigured } = getSupabaseConfig();
   if (!isConfigured) return null;
 
@@ -67,6 +74,9 @@ export const ADMIN_PASSCODE = import.meta.env.VITE_ADMIN_PASSCODE || 'Admin@Road
  * Public Portal: Initiate ACTUAL Google OAuth sign-in via Supabase
  */
 export async function signInWithGoogle() {
+  if (!SUPABASE_ENABLED) {
+    throw new Error('Supabase authentication is currently disabled.');
+  }
   const client = supabase || initSupabase();
   if (!client) {
     throw new Error('Supabase project is not configured yet. Please enter your Supabase Project URL and Anon Key to activate real Google Authentication.');
@@ -95,6 +105,7 @@ export async function signInWithGoogle() {
  * Public Portal: Retrieve & verify current Supabase session
  */
 export async function getVerifiedPublicSession() {
+  if (!SUPABASE_ENABLED) return null;
   const client = supabase || initSupabase();
   if (!client) return null;
 
@@ -131,6 +142,51 @@ export async function getVerifiedPublicSession() {
     console.error('[Supabase Session Error]:', err);
     return null;
   }
+}
+
+/**
+ * Public Portal: Local Citizen Sign-In via Backend (used when Supabase is disabled)
+ */
+export async function signInPublicLocal({ name, email }) {
+  const cleanName = (name || '').trim() || 'Citizen User';
+  const cleanEmail = (email || '').trim().toLowerCase() || 'citizen@roadguardian.gov';
+  const googleId = `local_${cleanEmail.replace(/[^a-z0-9]/g, '_')}`;
+
+  const res = await fetch('/api/auth/google/mock-login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: cleanName,
+      email: cleanEmail,
+      google_id: googleId,
+      role: 'public'
+    })
+  });
+
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    const detailMsg = Array.isArray(data?.detail)
+      ? data.detail.map((d) => d.msg || JSON.stringify(d)).join(', ')
+      : data?.detail;
+    throw new Error(detailMsg || 'Failed to sign in to Public Citizen Portal.');
+  }
+
+  const verifiedUser = {
+    ...data.user,
+    verified: true,
+    provider: 'local'
+  };
+
+  if (data.token) {
+    localStorage.setItem('road_guardian_token', data.token);
+  }
+  localStorage.setItem('road_guardian_auth_session', JSON.stringify({
+    user: verifiedUser,
+    role: 'public',
+    authTime: Date.now()
+  }));
+
+  return { success: true, user: verifiedUser };
 }
 
 /**

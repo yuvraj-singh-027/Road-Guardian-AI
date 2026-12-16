@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { FileText, Download, Send, Building2, CheckCircle2, ShieldCheck, AlertCircle, RefreshCw, Landmark, Shield, Radio, FileCheck, Sparkles, PieChart as PieIcon, Zap } from 'lucide-react';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts';
 
-export default function ReportGeneratorView() {
+export default function ReportGeneratorView({ user }) {
   const [selectedDept, setSelectedDept] = useState('Municipal Public Works Department (PWD)');
   const [priority, setPriority] = useState('High Priority / Emergency');
   const [officerNotes, setOfficerNotes] = useState('');
@@ -11,6 +11,9 @@ export default function ReportGeneratorView() {
   const [transmissionReceipt, setTransmissionReceipt] = useState(null);
   const [isN8nSubmitting, setIsN8nSubmitting] = useState(false);
   const [n8nReceipt, setN8nReceipt] = useState(null);
+  const [n8nWebhookUrl, setN8nWebhookUrl] = useState('');
+  const [showWebhookEditor, setShowWebhookEditor] = useState(false);
+  const [webhookSaveStatus, setWebhookSaveStatus] = useState('');
 
   // Add state for database maintenance
   const [dbPasscode, setDbPasscode] = useState('');
@@ -30,9 +33,43 @@ export default function ReportGeneratorView() {
     }
   };
 
+  const fetchN8nStatus = async () => {
+    try {
+      const res = await fetch('/api/workflows/n8n/status');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.webhook_url) setN8nWebhookUrl(data.webhook_url);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   useEffect(() => {
     fetchDbStatus();
+    fetchN8nStatus();
   }, []);
+
+  const handleSaveN8nWebhook = async () => {
+    const clean = n8nWebhookUrl.trim();
+    if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
+      setWebhookSaveStatus('Webhook URL must start with https:// or http://');
+      return;
+    }
+    try {
+      const res = await fetch('/api/workflows/n8n/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ webhook_url: clean })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Save failed');
+      setWebhookSaveStatus('✅ Saved new n8n Webhook URL.');
+      setShowWebhookEditor(false);
+    } catch (err) {
+      setWebhookSaveStatus(`❌ ${err.message}`);
+    }
+  };
 
   const handleClearDb = async () => {
     if (!window.confirm('Are you SURE you want to permanently delete ALL hazard records from the database? This cannot be undone.')) {
@@ -112,7 +149,12 @@ export default function ReportGeneratorView() {
   ];
 
   const getPayload = () => {
-    const activeEmail = (user && user.email) || localStorage.getItem('road_guardian_reporter_email') || '';
+    let sessionEmail = '';
+    try {
+      const stored = JSON.parse(localStorage.getItem('road_guardian_auth_session') || 'null');
+      sessionEmail = stored?.user?.email || '';
+    } catch {}
+    const activeEmail = user?.email || sessionEmail || localStorage.getItem('road_guardian_reporter_email') || '';
     return {
       target_department: selectedDept,
       priority: priority,
@@ -159,10 +201,10 @@ export default function ReportGeneratorView() {
       setTimeout(() => {
         window.URL.revokeObjectURL(url);
         document.body.removeChild(a);
-      }, 100);
+      }, 1000);
     } catch (err) {
       console.error(err);
-      alert(err.message || 'Failed to generate PDF report.');
+      setAlertBanner(err.message || 'Failed to generate PDF report.');
     } finally {
       setIsGenerating(false);
     }
@@ -347,6 +389,46 @@ export default function ReportGeneratorView() {
               {isN8nSubmitting ? 'Dispatching via n8n...' : 'Dispatch via n8n Automation'}
             </button>
           </div>
+
+          <div style={{ marginTop: '12px', padding: '10px 12px', background: '#18181b', borderRadius: '8px', border: '1px solid var(--border-muted)', fontSize: '0.76rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ color: '#a1a1aa', wordBreak: 'break-all' }}>
+                n8n Webhook: <code style={{ color: '#EA580C' }}>{n8nWebhookUrl || 'Loading...'}</code>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowWebhookEditor((v) => !v)}
+                style={{ background: 'transparent', border: 'none', color: '#00E6B4', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600, padding: 0 }}
+              >
+                {showWebhookEditor ? 'Close' : 'Change n8n URL'}
+              </button>
+            </div>
+            {showWebhookEditor && (
+              <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+                <input
+                  type="url"
+                  className="form-input"
+                  value={n8nWebhookUrl}
+                  onChange={(e) => setN8nWebhookUrl(e.target.value)}
+                  placeholder="https://your-new-id.app.n8n.cloud/webhook/road-guardian"
+                  style={{ flex: 1, padding: '6px 10px', fontSize: '0.78rem', fontFamily: 'monospace' }}
+                />
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={handleSaveN8nWebhook}
+                  style={{ padding: '6px 12px', fontSize: '0.78rem', background: '#EA580C', border: 'none', color: '#fff' }}
+                >
+                  Save
+                </button>
+              </div>
+            )}
+            {webhookSaveStatus && (
+              <div style={{ marginTop: '6px', color: webhookSaveStatus.startsWith('✅') ? '#22c55e' : '#ef4444', fontWeight: 600 }}>
+                {webhookSaveStatus}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* 3. Executive Audit Preview & Official Verification Card with Visual Chart */}
@@ -418,23 +500,27 @@ export default function ReportGeneratorView() {
       {n8nReceipt && (
         <div style={{ marginTop: '20px' }} className="glass-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-            <h3 style={{ fontSize: '1.05rem', color: '#EA580C', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Zap size={20} color="#EA580C" /> n8n Automation Webhook Receipt
+            <h3 style={{ fontSize: '1.05rem', color: n8nReceipt.success ? '#EA580C' : '#EF4444', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Zap size={20} color={n8nReceipt.success ? '#EA580C' : '#EF4444'} /> n8n Automation Webhook Receipt
             </h3>
-            <span className="badge" style={{ fontSize: '0.8rem', background: 'rgba(234, 88, 12, 0.15)', color: '#EA580C', border: '1px solid rgba(234, 88, 12, 0.3)' }}>
+            <span className="badge" style={{ fontSize: '0.8rem', background: n8nReceipt.success ? 'rgba(234, 88, 12, 0.15)' : 'rgba(239, 68, 68, 0.15)', color: n8nReceipt.success ? '#EA580C' : '#EF4444', border: `1px solid ${n8nReceipt.success ? 'rgba(234, 88, 12, 0.3)' : 'rgba(239, 68, 68, 0.3)'}` }}>
               ID: {n8nReceipt.submission_id || 'DISPATCH-ACK'}
             </span>
           </div>
 
-          <div style={{ padding: '16px', background: '#18181b', border: '1px solid rgba(234, 88, 12, 0.3)', borderRadius: '10px' }}>
+          <div style={{ padding: '16px', background: '#18181b', border: `1px solid ${n8nReceipt.success ? 'rgba(234, 88, 12, 0.3)' : 'rgba(239, 68, 68, 0.35)'}`, borderRadius: '10px' }}>
             <div className="grid-2" style={{ gap: '12px', fontSize: '0.85rem', marginBottom: '14px' }}>
               <div>
                 <span style={{ color: '#71717a' }}>Webhook Status:</span>
-                <p style={{ color: '#22c55e', fontWeight: 700 }}>HTTP {n8nReceipt.webhook_status || 200} (OK - Delivered)</p>
+                <p style={{ color: n8nReceipt.success ? '#22c55e' : '#ef4444', fontWeight: 700 }}>
+                  HTTP {n8nReceipt.webhook_status || 500} ({n8nReceipt.success ? 'OK - Delivered' : 'Failed'})
+                </p>
               </div>
               <div>
                 <span style={{ color: '#71717a' }}>Target n8n Cloud Webhook:</span>
-                <p style={{ color: '#EA580C', fontWeight: 600, fontFamily: 'monospace', fontSize: '0.78rem' }}>{n8nReceipt.webhook_url || 'https://lakshy143.app.n8n.cloud/webhook/road-guardian'}</p>
+                <p style={{ color: '#EA580C', fontWeight: 600, fontFamily: 'monospace', fontSize: '0.78rem', wordBreak: 'break-all' }}>
+                  {n8nReceipt.webhook_url || n8nWebhookUrl}
+                </p>
               </div>
               <div>
                 <span style={{ color: '#71717a' }}>Automated Targets:</span>
@@ -446,9 +532,15 @@ export default function ReportGeneratorView() {
               </div>
             </div>
 
-            <div style={{ padding: '10px 14px', background: 'rgba(234, 88, 12, 0.08)', borderRadius: '8px', borderLeft: '3px solid #EA580C', color: '#fff', fontSize: '0.82rem' }}>
-              ⚡ <strong>n8n Pipeline Execution:</strong> Successfully triggered Google Sheets row insertion and PWD notification workflow.
-            </div>
+            {n8nReceipt.success ? (
+              <div style={{ padding: '10px 14px', background: 'rgba(234, 88, 12, 0.08)', borderRadius: '8px', borderLeft: '3px solid #EA580C', color: '#fff', fontSize: '0.82rem' }}>
+                ⚡ <strong>n8n Pipeline Execution:</strong> Successfully triggered Google Sheets row insertion and PWD notification workflow.
+              </div>
+            ) : (
+              <div style={{ padding: '10px 14px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: '8px', borderLeft: '3px solid #EF4444', color: '#fca5a5', fontSize: '0.82rem' }}>
+                ❌ <strong>n8n Dispatch Failed:</strong> {n8nReceipt.error_detail || 'Ensure your new n8n workflow is Published/Active and update the Webhook URL above.'}
+              </div>
+            )}
           </div>
         </div>
       )}

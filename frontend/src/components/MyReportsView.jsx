@@ -302,7 +302,7 @@ export default function MyReportsView({ user, userRole, onNavigateToDetection, i
           }} 
         />
       ) : subTab === 'municipal-report' ? (
-        <ReportGeneratorView />
+        <ReportGeneratorView user={user} />
       ) : (
         <React.Fragment>
           {/* Header Banner */}

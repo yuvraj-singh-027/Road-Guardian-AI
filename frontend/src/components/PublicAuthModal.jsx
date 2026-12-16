@@ -1,11 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { ShieldCheck, ArrowLeft, Loader, CheckCircle2, AlertCircle, Sparkles, Key, Globe, ExternalLink, Settings } from 'lucide-react';
-import { signInWithGoogle, getVerifiedPublicSession, getSupabaseConfig, saveSupabaseConfig } from '../supabaseClient';
+import { ShieldCheck, ArrowLeft, Loader, CheckCircle2, AlertCircle, Settings, User, Mail, ArrowRight } from 'lucide-react';
+import {
+  SUPABASE_ENABLED,
+  signInWithGoogle,
+  signInPublicLocal,
+  getVerifiedPublicSession,
+  getSupabaseConfig,
+  saveSupabaseConfig
+} from '../supabaseClient';
 
 export default function PublicAuthModal({ onAuthSuccess, onBack }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [statusMsg, setStatusMsg] = useState(null);
+  const [citizenName, setCitizenName] = useState('Citizen User');
+  const [citizenEmail, setCitizenEmail] = useState('citizen@roadguardian.gov');
 
   // Configuration state in case Supabase credentials need to be set
   const [config, setConfig] = useState(getSupabaseConfig());
@@ -15,6 +24,7 @@ export default function PublicAuthModal({ onAuthSuccess, onBack }) {
 
   // 1. Check if user is returning from a real Google OAuth redirect
   useEffect(() => {
+    if (!SUPABASE_ENABLED) return;
     async function checkRedirectSession() {
       try {
         const result = await getVerifiedPublicSession();
@@ -30,6 +40,28 @@ export default function PublicAuthModal({ onAuthSuccess, onBack }) {
     }
     checkRedirectSession();
   }, [onAuthSuccess]);
+
+  // Local Citizen sign-in when Supabase is disabled
+  const handleLocalSignIn = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    setStatusMsg('Signing in to Public Citizen Portal...');
+
+    try {
+      const result = await signInPublicLocal({ name: citizenName, email: citizenEmail });
+      setStatusMsg('Signed in! Entering Public Citizen Portal...');
+      setTimeout(() => {
+        setLoading(false);
+        onAuthSuccess(result.user);
+      }, 250);
+    } catch (err) {
+      console.error(err);
+      setError(err.message || 'Failed to sign in to Public Citizen Portal.');
+      setLoading(false);
+      setStatusMsg(null);
+    }
+  };
 
   // 2. Trigger REAL Google OAuth
   const handleGoogleSignIn = async () => {
@@ -136,7 +168,7 @@ export default function PublicAuthModal({ onAuthSuccess, onBack }) {
           marginBottom: '16px'
         }}>
           <ShieldCheck size={14} />
-          <span>Real Google Authentication</span>
+          <span>{SUPABASE_ENABLED ? 'Real Google Authentication' : 'Public Citizen Access'}</span>
         </div>
 
         <h1 style={{
@@ -145,7 +177,7 @@ export default function PublicAuthModal({ onAuthSuccess, onBack }) {
           marginBottom: '8px',
           fontFamily: 'Space Grotesk, sans-serif'
         }}>
-          Citizen Google Verification
+          {SUPABASE_ENABLED ? 'Citizen Google Verification' : 'Citizen Portal Sign In'}
         </h1>
 
         <p style={{
@@ -154,7 +186,9 @@ export default function PublicAuthModal({ onAuthSuccess, onBack }) {
           lineHeight: 1.5,
           marginBottom: '26px'
         }}>
-          Sign in directly with your real Google account via Supabase. We verify your email to authenticate road hazard submissions.
+          {SUPABASE_ENABLED
+            ? 'Sign in directly with your real Google account via Supabase. We verify your email to authenticate road hazard submissions.'
+            : 'Supabase OAuth is currently disabled. Enter your name and email below to access the Public Citizen Portal directly.'}
         </p>
 
         {/* Error Alert */}
@@ -198,8 +232,96 @@ export default function PublicAuthModal({ onAuthSuccess, onBack }) {
           </div>
         )}
 
-        {/* If Supabase is NOT configured yet, show the Project Credentials prompt */}
-        {!config.isConfigured || showConfigForm ? (
+        {/* Local Citizen Login when Supabase is disabled */}
+        {!SUPABASE_ENABLED ? (
+          <form onSubmit={handleLocalSignIn} style={{ display: 'flex', flexDirection: 'column', gap: '14px', textAlign: 'left' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.8rem', color: '#d4d4d8', fontWeight: 600, marginBottom: '6px' }}>
+                Your Name
+              </label>
+              <div style={{ position: 'relative' }}>
+                <User size={16} color="#71717a" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+                <input
+                  type="text"
+                  required
+                  placeholder="Citizen User"
+                  value={citizenName}
+                  onChange={(e) => setCitizenName(e.target.value)}
+                  style={{
+                    width: '100%',
+                    background: 'rgba(12, 12, 14, 0.85)',
+                    border: '1px solid rgba(255, 255, 255, 0.15)',
+                    borderRadius: '10px',
+                    padding: '10px 12px 10px 36px',
+                    color: '#fff',
+                    fontSize: '0.9rem',
+                    outline: 'none'
+                  }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.8rem', color: '#d4d4d8', fontWeight: 600, marginBottom: '6px' }}>
+                Email Address
+              </label>
+              <div style={{ position: 'relative' }}>
+                <Mail size={16} color="#71717a" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+                <input
+                  type="email"
+                  required
+                  placeholder="citizen@roadguardian.gov"
+                  value={citizenEmail}
+                  onChange={(e) => setCitizenEmail(e.target.value)}
+                  style={{
+                    width: '100%',
+                    background: 'rgba(12, 12, 14, 0.85)',
+                    border: '1px solid rgba(255, 255, 255, 0.15)',
+                    borderRadius: '10px',
+                    padding: '10px 12px 10px 36px',
+                    color: '#fff',
+                    fontSize: '0.9rem',
+                    outline: 'none'
+                  }}
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                marginTop: '6px',
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '10px',
+                padding: '13px 20px',
+                borderRadius: '12px',
+                background: '#00E6B4',
+                color: '#09090b',
+                border: 'none',
+                fontSize: '0.95rem',
+                fontWeight: 700,
+                cursor: loading ? 'not-allowed' : 'pointer',
+                opacity: loading ? 0.8 : 1
+              }}
+            >
+              {loading ? (
+                <>
+                  <Loader size={18} className="spin" color="#09090b" />
+                  <span>Signing in...</span>
+                </>
+              ) : (
+                <>
+                  <span>Enter Public Portal</span>
+                  <ArrowRight size={18} />
+                </>
+              )}
+            </button>
+          </form>
+        ) : !config.isConfigured || showConfigForm ? (
           <div style={{
             background: 'rgba(255, 255, 255, 0.03)',
             border: '1px solid rgba(255, 255, 255, 0.1)',
@@ -368,15 +490,15 @@ export default function PublicAuthModal({ onAuthSuccess, onBack }) {
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <CheckCircle2 size={14} color="#00E6B4" />
-            <span>Actual Google OAuth consent & identity verification</span>
+            <span>{SUPABASE_ENABLED ? 'Actual Google OAuth consent & identity verification' : 'Local backend citizen session (Supabase disconnected)'}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <CheckCircle2 size={14} color="#00E6B4" />
-            <span>Secure tokens managed by Supabase</span>
+            <span>{SUPABASE_ENABLED ? 'Secure tokens managed by Supabase' : 'JWT authentication handled directly by FastAPI backend'}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <CheckCircle2 size={14} color="#00E6B4" />
-            <span>Verified email required to submit road hazards</span>
+            <span>{SUPABASE_ENABLED ? 'Verified email required to submit road hazards' : 'Full access to AI scanner, hazard reporting & public feed'}</span>
           </div>
         </div>
       </div>
