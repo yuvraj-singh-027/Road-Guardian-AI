@@ -39,25 +39,30 @@ def verify_road_surface(img_bgr: np.ndarray) -> Tuple[bool, str, float]:
     if skin_pct > 0.15:
         return False, f"Human subject / portrait detected ({skin_pct:.0%} skin ratio), not a road", 0.0
 
-    # 3. Reject hyper-saturated graphics, cartoons, nature, or indoor furnishings
+    # 3. Reject hyper-saturated graphics, cartoons, costumes, nature, or indoor furnishings
     hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
     sat = hsv[:, :, 1]
     val = hsv[:, :, 2]
-    high_sat_pct = float(np.sum(sat > 115) / total_px)
-    if high_sat_pct > 0.45:
-        return False, "Scene contains high-saturation colors (nature, indoor, or graphics), not asphalt pavement", 0.0
+    high_sat_pct = float(np.sum(sat > 100) / total_px)
+    if high_sat_pct > 0.22:
+        return False, f"Scene contains high-saturation colors ({high_sat_pct:.0%}), not asphalt pavement", 0.0
 
     # 4. Asphalt / Concrete Pavement Profile:
-    # Asphalt has low-to-medium saturation (sat <= 80), realistic road luminance (35 <= val <= 215),
-    # and balanced R, G, B channels (achromatic difference < 45)
+    # Asphalt has low-to-medium saturation (sat <= 85), realistic road luminance (30 <= val <= 215),
+    # and balanced R, G, B channels (achromatic difference < 50)
     b, g, r = cv2.split(img_bgr)
     channel_diff = np.abs(r.astype(float) - g.astype(float)) + np.abs(g.astype(float) - b.astype(float))
     asphalt_mask = (sat <= 85) & (val >= 30) & (val <= 215) & (channel_diff < 50)
     asphalt_coverage = float(np.sum(asphalt_mask) / total_px)
 
-    # Road pavement must occupy at least 28% of the image
-    if asphalt_coverage < 0.28:
-        return False, f"No asphalt or road pavement detected (pavement match: {asphalt_coverage:.0%}, required >= 28%)", asphalt_coverage
+    # Road pavement must occupy at least 38% of the image
+    if asphalt_coverage < 0.38:
+        return False, f"No asphalt or road pavement detected (pavement match: {asphalt_coverage:.0%}, required >= 38%)", asphalt_coverage
+
+    # Road surface must be prominent in the lower half of the frame
+    lower_half_coverage = float(np.mean(asphalt_mask[h // 2:, :]))
+    if lower_half_coverage < 0.40:
+        return False, f"No road surface in lower frame (lower pavement match: {lower_half_coverage:.0%}, required >= 40%)", asphalt_coverage
 
     # 5. Road Aggregate Granular Texture Check
     lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())

@@ -1,0 +1,35 @@
+# Road Guardian AI — Python Dependencies (Root)
+# Mirrors backend/requirements.txt for root-level installs & cloud deployment
+
+# Core API Framework
+fastapi
+uvicorn[standard]
+pydantic
+
+# Authentication
+PyJWT
+python-multipart
+email-validator
+
+# Computer Vision & AI
+opencv-python-headless
+ultralytics
+pillow
+
+# Data & Analytics
+pandas
+numpy
+
+# Database
+pymysql
+
+# PDF & Reporting
+reportlab
+fpdf2
+
+# Geolocation & Maps
+pydeck
+geocoder
+
+# HTTP Requests
+requests
